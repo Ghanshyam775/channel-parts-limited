@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ghanshyam775.github.io/channel-parts-limited/sitemap.xml
