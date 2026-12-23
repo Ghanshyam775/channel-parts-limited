@@ -8,28 +8,54 @@
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
 
-  const live = root.classList.contains('live');
-
-  /* Header: clear over the first screen, solid once content moves under it,
-     away while reading down, back on the way up. */
+  /* Header: clear over the first screen, a floating bar once content moves under it. It takes the tone
+     of what lies beneath. On a phone, and where a second bar follows it, it leaves while reading down. */
 
   const head = $('.site-head');
   const mega = $('#mega');
+  const dark = $$('.hero, .parts, .deep, .site-foot');
+  const leaves = matchMedia('(max-width: 991.98px)');
+  const second = $('.side-nav');
   let lastY = scrollY;
   let queued = false;
   const onScroll = () => {
     queued = false;
     const y = Math.max(0, scrollY);
-    head.classList.toggle('is-solid', y >= 60);
+    const line = head.offsetHeight / 2;
+    head.classList.toggle('is-solid', y >= 40);
+    head.classList.toggle('on-dark', !head.classList.contains('is-open') && dark.some((el) => {
+      if (el.id === 'products' && !root.classList.contains('cine')) return false;
+      const r = el.getBoundingClientRect();
+      return r.top <= line && r.bottom > line;
+    }));
     if (Math.abs(y - lastY) < 6) return;
-    const away = y > lastY && y > 160;
+    const away = y > lastY && y > 160 && (leaves.matches || !!second);
     if (away && head.classList.contains('is-open')) mega.hidePopover();
     head.classList.toggle('is-away', away);
     root.classList.toggle('head-away', away);
     lastY = y;
   };
-  addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } }, { passive: true });
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } };
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', queue);
   onScroll();
+
+  // One soft block sits behind the current link and slides to the one being pointed at.
+  const nav = $('.site-nav');
+  const light = (li) => {
+    nav.classList.toggle('is-lit', !!li);
+    if (!li) return;
+    nav.style.setProperty('--x', `${li.offsetLeft}px`);
+    nav.style.setProperty('--w', `${li.offsetWidth}px`);
+  };
+  const rest = () => light($('[aria-current="page"]', nav)?.parentElement);
+  $$('li', nav).forEach((li) => {
+    li.addEventListener('pointerenter', () => light(li));
+    li.addEventListener('focusin', () => light(li));
+  });
+  nav.addEventListener('pointerleave', rest);
+  nav.addEventListener('focusout', rest);
+  addEventListener('resize', rest);
 
   // A menu link to a place on this same page has to close the menu first.
   const menu = $('#menu');
@@ -44,7 +70,6 @@
   if (megaBtn && 'popover' in HTMLElement.prototype) {
     const item = megaBtn.closest('li');
     const links = $$('a', mega);
-    const pics = $$('.mega-pics img', mega);
     const isOpen = () => mega.matches(':popover-open');
     let timer = 0;
     let hovered = 0;
@@ -53,7 +78,8 @@
       const open = isOpen();
       megaBtn.setAttribute('aria-expanded', open);
       head.classList.toggle('is-open', open);
-      if (open) pics.forEach((p) => { p.loading = 'eager'; });
+      if (open) $$('img', mega).forEach((p) => { p.loading = 'eager'; });
+      onScroll();
     });
     const later = (fn, ms) => { clearTimeout(timer); timer = setTimeout(fn, ms); };
     const mouse = (fn) => (e) => { if (e.pointerType === 'mouse') fn(); };
@@ -64,69 +90,10 @@
     [item, mega].forEach((el) => { el.addEventListener('pointerenter', enter); el.addEventListener('pointerleave', leave); });
     // Resting on the link opened it a moment ago: the click that follows must not shut it.
     megaBtn.addEventListener('click', (e) => { if (isOpen() && performance.now() - hovered < 500) e.preventDefault(); });
-    const point = (a) => {
-      const n = links.indexOf(a);
-      links.forEach((l, i) => l.classList.toggle('is-on', i === n));
-      pics.forEach((p, i) => p.classList.toggle('is-on', i === n));
-    };
-    links.forEach((a) => {
-      a.addEventListener('pointerenter', () => point(a));
-      a.addEventListener('focus', () => point(a));
-      a.addEventListener('click', () => mega.hidePopover());
-    });
+    links.forEach((a) => a.addEventListener('click', () => mega.hidePopover()));
   }
-
-  /* Opening film: the scroll plays the frames. The still stays underneath until the first one is ready,
-     and the nearest loaded frame stands in for one that is not. */
-
-  const hero = $('.hero');
-  if (hero && live) {
-    const canvas = $('canvas', hero);
-    const ctx = canvas.getContext('2d');
-    const small = matchMedia('(max-width: 767.98px)').matches;
-    const [size, count] = small ? [800, 40] : [1280, 48];
-    canvas.width = size;
-    canvas.height = size * 9 / 16;
-    const frames = [];
-    let at = 0;
-    let drawn = -1;
-    let running = false;
-    const target = () => clamp(scrollY / (hero.offsetHeight - innerHeight) / 0.8, 0, 1);
-    const draw = () => {
-      const want = Math.round(at * (count - 1));
-      let n = -1;
-      for (let d = 0; d < count && n < 0; d += 1) n = frames[want - d] ? want - d : frames[want + d] ? want + d : -1;
-      if (n >= 0 && n !== drawn) { ctx.drawImage(frames[n], 0, 0, canvas.width, canvas.height); drawn = n; }
-    };
-    const step = () => {
-      const goal = target();
-      at = Math.abs(goal - at) < 0.002 ? goal : at + (goal - at) * 0.2;
-      hero.style.setProperty('--p', at.toFixed(4));
-      hero.classList.toggle('is-open', at > 0.94);
-      draw();
-      running = at !== goal;
-      if (running) requestAnimationFrame(step);
-    };
-    const go = () => { if (!running) { running = true; requestAnimationFrame(step); } };
-    addEventListener('scroll', go, { passive: true });
-    addEventListener('resize', go);
-    at = target();
-    go();
-    // Every eighth frame first, so an early scroll already has the whole movement.
-    const load = async (n) => {
-      const img = new Image();
-      img.src = `assets/film/${size}-${String(n).padStart(2, '0')}.webp`;
-      try { await img.decode(); } catch { return; }
-      frames[n] = img;
-      go();
-    };
-    const all = [...Array(count).keys()];
-    const start = async () => {
-      await Promise.all(all.filter((n) => n % 8 === 0 || n === count - 1).map(load));
-      all.filter((n) => n % 8 && n !== count - 1).forEach(load);
-    };
-    if (document.readyState === 'complete') start(); else addEventListener('load', start, { once: true });
-  }
+  rest();
+  document.fonts?.ready.then(rest);
 
   /* Enquiry list, kept in this browser only. */
 
@@ -436,6 +403,6 @@
       entries.forEach((e) => { if (e.isIntersecting) busy.add(e.target); else busy.delete(e.target); });
       dock.classList.toggle('is-up', !busy.size);
     });
-    $$('main > section:first-child, .close, .site-foot').forEach((el) => watch.observe(el));
+    $$('main > section:first-child, .cine .parts, .close, .site-foot').forEach((el) => watch.observe(el));
   }
 })();
